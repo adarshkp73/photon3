@@ -3,7 +3,7 @@ import { Outlet, useLocation, Link } from 'react-router-dom';
 import { ChatSidebar } from '../components/chat/ChatSidebar';
 import { useAuth } from '../hooks/useAuth';
 import clsx from 'clsx'; 
-import { ThemeToggle } from '../components/core/ThemeToggle';
+import { ThemeToggle } from '../components/core/ThemeToggle'; // ThemeToggle is used here
 
 // --- Icon components (Unchanged) ---
 const ArrowLeftIcon = () => (
@@ -33,70 +33,62 @@ const Dashboard: React.FC = () => {
   const { logout } = useAuth();
   const location = useLocation();
   
-  // State for desktop collapse
   const [isSidebarVisible, setIsSidebarVisible] = useState(true);
 
   const toggleSidebar = () => {
     setIsSidebarVisible(!isSidebarVisible);
   };
   
-  // Logic to hide sidebar on mobile when a chat is selected
   const isChatRoute = location.pathname.startsWith('/chat/');
 
-  // 1. We determine the mobile position: hidden or visible (0px or full screen)
   const mobileTranslate = isChatRoute ? "-translate-x-full" : "translate-x-0";
+  const desktopSidebarWidth = isSidebarVisible ? "md:w-1/3 lg:w-1/4" : "md:w-0 md:p-0 md:border-r-0 md:overflow-hidden";
 
 
   return (
-    // The main container must be relative and hides any overflow (for mobile sliding)
+    // The main container must be relative for absolute positioning (mobile) and hide overflow
     <div className="flex h-screen w-screen relative overflow-hidden">
       
-      {/* 2. SIDEBAR CONTAINER: This controls both mobile position AND desktop width */}
+      {/* 1. SIDEBAR CONTAINER: Keyed on desktop width logic */}
       <div
         className={clsx(
-          "h-full flex flex-col absolute inset-y-0 left-0", // Absolute positioning for mobile slide
+          "h-full flex flex-col absolute inset-y-0 left-0 z-20", 
           "bg-grey-light dark:bg-night border-r border-grey-mid/20 dark:border-grey-dark",
-          "transition-all duration-300 ease-in-out z-20",
+          "transition-all duration-300 ease-in-out",
           
-          // Mobile Width: Always full screen width, slides based on route
-          "w-full max-w-[20rem]", // Set a max-width for the slide so it doesn't take the full screen
-          mobileTranslate, // -translate-x-full if on chat route
-
-          // Desktop (md:) Width and Position: Overrides mobile
-          "md:relative md:translate-x-0 md:w-1/3 lg:w-1/4 md:p-4 md:border-r",
+          "w-full max-w-[20rem] p-4", // Mobile: Always full width (max 20rem), slides based on route
+          mobileTranslate,
           
-          // 3. DESKTOP COLLAPSE LOGIC (CRITICAL FIX)
-          !isSidebarVisible && 
-            "md:w-0 md:p-0 md:border-r-0 md:overflow-hidden" // If hidden, desktop width/padding/border is zero
+          "md:relative md:translate-x-0 md:p-4", // Desktop: Resets position
+          desktopSidebarWidth // Applies the collapsing width logic
         )}
       >
         <ChatSidebar /> 
       </div>
 
-      {/* 4. CHAT WINDOW CONTAINER: This must move when the sidebar is open on mobile */}
+      {/* 2. CHAT WINDOW CONTAINER: The chat window expands/contracts */}
       <div
         className={clsx(
-          "absolute inset-y-0 right-0 w-full md:relative md:w-auto md:flex-1 flex flex-col",
+          "absolute inset-y-0 right-0 w-full flex flex-col", 
           "transition-transform duration-300 ease-in-out",
           
-          // On mobile, if sidebar is open, push chat window to the right (off-screen)
           mobileTranslate === "translate-x-0" 
-            ? "translate-x-full md:translate-x-0" // Sidebar is visible, push chat away (full width)
-            : "translate-x-0" // Sidebar is hidden, show chat
+            ? "translate-x-full"
+            : "translate-x-0",
+          
+          "md:relative md:flex-1 md:translate-x-0"
         )}
       >
         
-        {/* 5. THE TOGGLE BUTTON (Restored and positioned correctly) */}
-        {/* We use isSidebarVisible to control the arrow direction */}
+        {/* 3. THE TOGGLE BUTTON (CRITICAL: Needs to be outside the sidebar, but positioned relative to chat) */}
         <button
           onClick={toggleSidebar}
           className={clsx(
-            "hidden md:flex absolute z-10 w-8 h-8 rounded-full",
+            "hidden md:flex absolute z-30 w-8 h-8 rounded-full", // Only show on desktop
             "bg-pure-white dark:bg-grey-dark text-night dark:text-pure-white",
             "items-center justify-center top-1/2 -translate-y-1/2", 
             "transition-all duration-300 ease-in-out",
             "hover:bg-grey-light dark:hover:bg-grey-mid border-2 border-grey-light dark:border-night",
-            // Position anchored to the left edge of this chat container
             "-translate-x-1/2" 
           )}
           style={{ left: 0 }} 
@@ -105,7 +97,7 @@ const Dashboard: React.FC = () => {
           {isSidebarVisible ? <ArrowLeftIcon /> : <ArrowRightIcon />}
         </button>
         
-        {/* 6. TOP-RIGHT BUTTONS (Settings, Theme, Logout) */}
+        {/* TOP-RIGHT BUTTONS (Settings, Theme, Logout) */}
         <div className="absolute top-4 right-4 z-20 flex items-center gap-2">
           <ThemeToggle />
 

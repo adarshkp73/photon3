@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react'; // useMemo is no longer needed, but safe to keep
+import React, { useEffect, useState, useMemo } from 'react'; 
 import {
   collection,
   query,
@@ -15,7 +15,7 @@ import { LoadingSpinner } from '../core/LoadingSpinner';
 import { Button } from '../core/Button';
 import clsx from 'clsx';
 
-// ... (PlusIcon is unchanged) ...
+// Icon for "Find User"
 const PlusIcon = () => (
   <svg 
     xmlns="http://www.w3.org/2000/svg" 
@@ -29,18 +29,16 @@ const PlusIcon = () => (
   </svg>
 );
 
-// The DeleteIcon component is now GONE
-
-// We revert to just using ChatWithRecipient
 interface ChatSidebarItem extends ChatWithRecipient {
   isUnread: boolean;
 }
 
+
 export const ChatSidebar: React.FC = () => {
-  // 'userProfile' and 'deleteChat' are GONE from useAuth()
-  const { currentUser } = useAuth();
+  // Get isDecoyMode and decoyChats
+  const { currentUser, isDecoyMode, decoyChats } = useAuth(); 
   
-  const [chats, setChats] = useState<ChatSidebarItem[]>([]); // This now holds our main list
+  const [chats, setChats] = useState<ChatSidebarItem[]>([]);
   
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -49,7 +47,33 @@ export const ChatSidebar: React.FC = () => {
   const navigate = useNavigate();
   const { id: activeChatId } = useParams<{ id: string }>();
 
+  // --- CRITICAL FIX: Load Decoy Chats OR Real Chats ---
   useEffect(() => {
+    // 1. If in Decoy Mode, load the fake data and return, bypassing Firestore.
+    if (isDecoyMode) {
+      setLoading(false);
+      setError('');
+      
+      // Map the simple decoy data into the ChatSidebarItem structure for rendering
+      // We check if decoyChats exists before mapping, though it should always be an array.
+      const fakeChats: ChatSidebarItem[] = (decoyChats || []).map(dc => ({
+          // Create minimal mock objects that satisfy the ChatSidebarItem interface
+          chat: {
+              id: dc.id,
+              participants: [{ uid: "fake-u1", username: dc.recipientName }, { uid: "fake-u2", username: "You" }] as any,
+              users: ["fake1", "fake2"] as [string, string],
+              lastMessage: { senderId: "fake-u1", encryptedText: dc.lastMessageText, timestamp: Timestamp.now() },
+              keyEncapsulationData: null,
+              lastRead: { [dc.id]: Timestamp.now() }
+          } as Chat,
+          recipient: { username: dc.recipientName } as UserProfile,
+          isUnread: false
+      }));
+      setChats(fakeChats);
+      return;
+    }
+
+    // 2. REAL MODE LOGIC (Only runs if NOT in Decoy Mode)
     if (!currentUser?.uid) {
         setLoading(false);
         setChats([]); 
@@ -70,15 +94,9 @@ export const ChatSidebar: React.FC = () => {
         snapshot.forEach((docRef) => {
           const chat = { id: docRef.id, ...docRef.data() } as Chat;
 
-          // We filter out any "hidden" chats right here
-          // (This logic is safe even if 'hidden_chats' was never created)
-          // ... Wait, we removed this. We no longer need to filter.
-
           const recipientParticipant = chat.participants?.find(
             (p) => p.uid !== currentUser.uid
           );
-
-          // This handles the "zombie chat" case if the other user deleted their account
           if (!recipientParticipant) {
             console.warn(`Chat ${chat.id} has no other participant. Skipping.`);
             return; 
@@ -105,14 +123,13 @@ export const ChatSidebar: React.FC = () => {
           loadedChats.push({ chat, recipient, isUnread });
         });
         
-        // Sort by last message time (newest first)
         loadedChats.sort((a, b) => {
           const timeA = a.chat.lastMessage?.timestamp?.toMillis() || a.chat.id.length;
           const timeB = b.chat.lastMessage?.timestamp?.toMillis() || b.chat.id.length;
           return timeB - timeA;
         });
 
-        setChats(loadedChats); // Set the final list
+        setChats(loadedChats); 
         setLoading(false);
       },
       (err) => {
@@ -123,11 +140,12 @@ export const ChatSidebar: React.FC = () => {
     );
 
     return () => unsubscribe();
-  }, [currentUser?.uid]); // We no longer depend on userProfile
+  }, [currentUser?.uid, isDecoyMode, decoyChats]); // Dependency on decoyChats added for safety
 
-  // The 'visibleChats' useMemo hook is now GONE
-
-  // The 'handleDeleteChat' function is now GONE
+  // We filter out hidden chats (now removed, but keeping a simple filter)
+  const visibleChats = useMemo(() => {
+    return chats.filter(chat => true); 
+  }, [chats]);
 
   return (
     <div className="flex flex-col h-full"> 
@@ -144,62 +162,73 @@ export const ChatSidebar: React.FC = () => {
           </div>
         )}
         
-        {/* We check the main `chats` array now */}
-        {!loading && error && chats.length === 0 && (
+        {/* Error/Empty state checks */}
+        {/* FIX: Ensure we only show "No chats" if we are DONE loading and the list is empty. */}
+        {!loading && error && visibleChats.length === 0 && (
           <p className="text-red-600 dark:text-red-500 text-center">{error}</p>
         )}
-        {!loading && !error && chats.length === 0 && (
+        {!loading && !error && visibleChats.length === 0 && (
           <p className="text-grey-dark dark:text-grey-mid text-center">
-            No chats yet. Find a user to start a conversation.
+            {/* Display message based on mode */}
+            {isDecoyMode ? "This decoy vault is clean." : "No chats yet. Find a user to start a conversation."}
           </p>
         )}
         
-        {/* We map over the main `chats` array now */}
         <div className="space-y-2">
-          {chats.map(({ chat, recipient, isUnread }) => (
+          {/* CRITICAL FIX: Add a key to force re-render on duress login */}
+          {visibleChats.map(({ chat, recipient, isUnread }) => (
             <div
               key={chat.id}
-              onClick={() => navigate(`/chat/${chat.id}`)}
+              onClick={() => {
+                  if (isDecoyMode) {
+                      // Allow navigation to the chat room for plausibility
+                      navigate(`/chat/${chat.id}`); 
+                  } else {
+                      navigate(`/chat/${chat.id}`);
+                  }
+              }}
               className={clsx(
                 'group p-3 rounded-lg cursor-pointer transition-colors flex justify-between items-center',
                 chat.id === activeChatId
                   ? 'bg-night/10 dark:bg-pure-white text-night dark:text-pure-black'
-                  : 'bg-pure-white/50 dark:bg-grey-dark text-night dark:text-grey-light hover:bg-pure-white dark:hover:bg-grey-mid'
+                  : 'bg-pure-white/50 dark:bg-grey-dark text-night dark:text-grey-light hover:bg-pure-white dark:hover:bg-grey-mid',
+                isDecoyMode && 'opacity-60' // Dim the chats in decoy mode
               )}
             >
-              {/* Left Side (Name & Message) */}
-              <div>
+              {/* Left Side (Name & Status) */}
+              <div className='flex items-center'> 
                 <p className={clsx("font-bold", isUnread && "text-night dark:text-pure-white")}>
                   {recipient.username}
                 </p>
+              </div>
+
+              {/* Right Side (Message & Dot) */}
+              <div className="flex items-center space-x-2">
                 <p className={clsx(
                   "text-sm",
                   chat.id === activeChatId 
                     ? 'text-grey-dark dark:text-grey-dark' 
                     : (isUnread ? "font-bold text-night dark:text-pure-white" : "text-grey-mid dark:text-grey-mid")
                 )}>
-                  {chat.lastMessage ? 'Encrypted Message' : 'No messages yet'}
+                  {/* Display the plain text if in decoy mode */}
+                  {isDecoyMode ? `"${chat.lastMessage?.encryptedText}"` : (chat.lastMessage ? 'Encrypted Message' : 'No messages yet')}
                 </p>
-              </div>
 
-              {/* Unread Dot & Delete Button Container */}
-              <div className="flex items-center space-x-2">
                 {isUnread && (
                   <div className="w-3 h-3 bg-blue-500 rounded-full flex-shrink-0" title="Unread messages" />
                 )}
-                
-                {/* The delete button is now GONE */}
               </div>
             </div>
           ))}
         </div>
       </div>
 
-      {/* "Find User" Button (unchanged) */}
+      {/* "Find User" Button */}
       <div className="pt-4 mt-4 border-t border-grey-mid/20 dark:border-grey-dark">
         <Button 
           variant="secondary" 
           onClick={() => setIsModalOpen(true)}
+          disabled={isDecoyMode} // Disable search in decoy mode
           className="flex items-center justify-center w-full"
         >
           <PlusIcon />

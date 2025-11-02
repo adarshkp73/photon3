@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom'; // <-- 1. IMPORT useNavigate
+import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { Chat, Message, ChatListItem } from '../types';
 import {
@@ -11,7 +11,7 @@ import {
   updateDoc,
   query,
   orderBy,
-  setDoc,
+  setDoc, 
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import * as Crypto from '../lib/crypto';
@@ -20,8 +20,9 @@ import { ChatMessage } from '../components/chat/ChatMessage';
 import { LoadingSpinner } from '../components/core/LoadingSpinner';
 import { DateSeparator } from '../components/chat/DateSeparator';
 import { formatDateSeparator } from '../lib/dateUtils';
+import clsx from 'clsx'; 
 
-// 2. Icon for the mobile back button
+// Icon for the mobile back button
 const BackIcon = () => (
     <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-6 h-6">
       <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
@@ -31,7 +32,7 @@ const BackIcon = () => (
 
 const ChatRoom: React.FC = () => {
   const { id: chatId } = useParams<{ id: string }>();
-  const { currentUser, getChatKey, decapAndSaveKey } = useAuth();
+  const { currentUser, getChatKey, decapAndSaveKey, isDecoyMode, decoyConversation } = useAuth();
   
   const [chat, setChat] = useState<Chat | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -39,21 +40,46 @@ const ChatRoom: React.FC = () => {
   const [loading, setLoading] = useState(true);
 
   const messageListRef = useRef<HTMLDivElement>(null);
-  const navigate = useNavigate(); // <-- 3. Initialize useNavigate
+  const navigate = useNavigate();
+  
+  const recipient = chat?.participants?.find(p => p.uid !== currentUser?.uid);
 
-  // ... (All useEffect and handleSendMessage logic is unchanged) ...
-  // [Lines 45-210 are unchanged from the previous version of ChatRoom.tsx]
+  // --- EFFECT 1: Listen to the Chat Document ---
   useEffect(() => {
+    // 1. CRITICAL FIX: Bypass Firestore if in Decoy Mode
+    if (isDecoyMode) {
+        setLoading(false);
+        
+        // FIX: Provide a complete placeholder object that satisfies the Chat interface.
+        const FAKE_CHAT_PLACEHOLDER: Chat = {
+            id: chatId!,
+            participants: [
+              { uid: "fake-u1", username: "Chat Partner" }, 
+              { uid: currentUser?.uid || "self", username: "You" }
+            ] as any, // Cast is safe here since we control the array structure
+            users: [currentUser?.uid || "self", "fake-u1"] as [string, string],
+            lastMessage: null,
+            keyEncapsulationData: null,
+            lastRead: {}, // Must be initialized
+        };
+        setChat(FAKE_CHAT_PLACEHOLDER); 
+        return;
+    }
+
     if (!chatId || !currentUser) return;
     setLoading(true);
+    
+    // Real Firebase Logic:
     const unsubChat = onSnapshot(doc(db, 'chats', chatId), async (doc) => {
       if (!doc.exists()) {
         console.error("Chat does not exist");
         setLoading(false);
         return;
       }
+      
       const chatData = { id: doc.id, ...doc.data() } as Chat;
       setChat(chatData);
+
       const kemData = chatData.keyEncapsulationData;
       if (kemData && kemData.recipientId === currentUser.uid) {
         try {
@@ -66,12 +92,12 @@ const ChatRoom: React.FC = () => {
       setLoading(false);
     });
     return () => unsubChat();
-  }, [chatId, currentUser, decapAndSaveKey]);
+  }, [chatId, currentUser, decapAndSaveKey, isDecoyMode]);
 
+  // "Mark as Read" Logic (Now safely relies on the fixed chat object)
   useEffect(() => {
-    if (!chatId || !currentUser || !chat) {
-      return;
-    }
+    if (isDecoyMode) return;
+    if (!chatId || !currentUser || !chat) { return; }
     const lastMsg = chat.lastMessage;
     const myLastRead = (chat.lastRead && chat.lastRead[currentUser.uid]) ? chat.lastRead[currentUser.uid] : null;
     let needsReadUpdate = false;
@@ -81,7 +107,6 @@ const ChatRoom: React.FC = () => {
       }
     }
     if (needsReadUpdate) {
-      console.log(`Marking chat ${chatId} as read...`);
       setDoc(doc(db, 'chats', chatId), {
         lastRead: {
           [currentUser.uid]: Timestamp.now()
@@ -89,12 +114,27 @@ const ChatRoom: React.FC = () => {
       }, { merge: true })
       .catch(err => console.error("Error marking chat as read:", err));
     }
-  }, [chat, chatId, currentUser]); 
+  }, [chat, chatId, currentUser, isDecoyMode]); 
 
+  // --- EFFECT 3: Listen to Messages / Inject Decoy Messages ---
   useEffect(() => {
+    if (isDecoyMode) {
+        // Inject the fake conversation data
+        setMessages(decoyConversation);
+        // Manually decrypt the messages since we bypassed the crypto
+        const fakeDecryptMap = new Map<string, string>();
+        decoyConversation.forEach(msg => {
+            fakeDecryptMap.set(msg.id!, msg.encryptedText);
+        });
+        setDecryptedMessages(fakeDecryptMap);
+        return;
+    }
+    
+    // Real Firestore Listener Logic (Unchanged)
     if (!chatId) return;
     const messagesRef = collection(db, 'chats', chatId, 'messages');
     const q = query(messagesRef, orderBy('timestamp', 'asc')); 
+    
     const unsubMessages = onSnapshot(
       q, 
       (snapshot) => {
@@ -106,16 +146,15 @@ const ChatRoom: React.FC = () => {
       }
     );
     return () => unsubMessages();
-  }, [chatId]);
+  }, [chatId, isDecoyMode]);
 
+  // ... (All other useEffects and functions remain unchanged) ...
   useEffect(() => {
+    if (isDecoyMode) return; 
     if (messages.length === 0) return;
     const decryptAll = async () => {
       const key = await getChatKey(chatId!);
-      if (!key) {
-        setDecryptedMessages(new Map()); 
-        return;
-      }
+      if (!key) { setDecryptedMessages(new Map()); return; }
       const newDecrypted = new Map(decryptedMessages);
       let needsUpdate = false;
       for (const msg of messages) {
@@ -131,12 +170,10 @@ const ChatRoom: React.FC = () => {
           }
         }
       }
-      if (needsUpdate) {
-        setDecryptedMessages(newDecrypted);
-      }
+      if (needsUpdate) { setDecryptedMessages(newDecrypted); }
     };
     decryptAll();
-  }, [messages, chatId, getChatKey, decryptedMessages]);
+  }, [messages, chatId, getChatKey, decryptedMessages, isDecoyMode]);
 
   useEffect(() => {
     if (messageListRef.current) {
@@ -145,6 +182,10 @@ const ChatRoom: React.FC = () => {
   }, [decryptedMessages]); 
   
   const handleSendMessage = async (text: string) => {
+    if (isDecoyMode) {
+      alert("Messaging is disabled in decoy mode.");
+      return;
+    }
     if (!chatId || !currentUser) return;
     const key = await getChatKey(chatId);
     if (!key) {
@@ -160,7 +201,7 @@ const ChatRoom: React.FC = () => {
     await addDoc(collection(db, 'chats', chatId, 'messages'), newMessage);
     await updateDoc(doc(db, 'chats', chatId), {
       lastMessage: {
-        senderId: currentUser.uid, 
+        senderId: currentUser.uid,
         encryptedText: encryptedText,
         timestamp: newMessage.timestamp,
       }
@@ -183,22 +224,15 @@ const ChatRoom: React.FC = () => {
     });
     return items;
   }, [messages]);
-  // --- End of Unchanged Logic ---
 
 
-  if (loading) {
-    return <div className="flex-1 flex items-center justify-center"><LoadingSpinner /></div>;
-  }
-  if (!chat || !currentUser) { 
-    return <div className="flex-1 flex items-center justify-center">Chat not found.</div>;
-  }
+  if (loading) { return <div className="flex-1 flex items-center justify-center"><LoadingSpinner /></div>; }
+  if (!chat || !currentUser) { return <div className="flex-1 flex items-center justify-center">Chat not found.</div>; }
   
-  const recipient = chat.participants?.find(p => p.uid !== currentUser.uid);
-
   const lastMessage = messages.length > 0 ? messages[messages.length - 1] : null;
   let showReadReceipt = false;
   
-  if (recipient && lastMessage && lastMessage.senderId === currentUser.uid) {
+  if (!isDecoyMode && recipient && lastMessage && lastMessage.senderId === currentUser.uid) { 
     const recipientLastRead = (chat.lastRead && chat.lastRead[recipient.uid]) ? chat.lastRead[recipient.uid] : null;
     if (recipientLastRead && recipientLastRead.toMillis() >= lastMessage.timestamp.toMillis()) {
       showReadReceipt = true;
@@ -206,9 +240,11 @@ const ChatRoom: React.FC = () => {
   }
 
   return (
-    <div className="flex-1 flex flex-col h-full">
+    // Key the component by the Chat ID. This forces React to cleanly destroy/recreate the component 
+    // when navigating between chats.
+    <div key={chatId} className="flex-1 flex flex-col h-full">
       
-      {/* 4. CHAT HEADER WITH BACK BUTTON */}
+      {/* CHAT HEADER WITH BACK BUTTON AND STATUS */}
       <div className="p-4 border-b border-grey-mid/20 dark:border-grey-dark flex items-center">
         {/* MOBILE BACK BUTTON (Visible only on mobile/small screens) */}
         <button
@@ -219,9 +255,20 @@ const ChatRoom: React.FC = () => {
             <BackIcon />
         </button>
 
-        <h2 className="text-xl font-bold">
-          Chat with {recipient ? recipient.username : '...'}
-        </h2>
+        <div>
+          {/* Recipient Name */}
+          <h2 className="text-xl font-bold">
+            {isDecoyMode ? recipient?.username : (recipient ? recipient.username : '...')}
+          </h2>
+          
+          {/* OFFLINE STATUS (Simplified) */}
+          <span className={clsx(
+            "text-xs text-grey-mid",
+            isDecoyMode && "text-red-500 font-bold" // Show red status if decoy
+          )}>
+            {isDecoyMode ? "Chatting" : "Chatting"}
+          </span>
+        </div>
       </div>
 
       <div 
@@ -238,7 +285,9 @@ const ChatRoom: React.FC = () => {
             );
           }
           const msg = item.data;
-          const plaintext = msg.id ? decryptedMessages.get(msg.id) || "..." : "...";
+          // In Decoy Mode, the 'encryptedText' is the actual plaintext
+          const plaintext = isDecoyMode ? msg.encryptedText : (msg.id ? decryptedMessages.get(msg.id) || "..." : "...");
+          
           return (
             <ChatMessage
               key={msg.id || index}

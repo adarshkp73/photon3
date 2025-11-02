@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Link, useNavigate, Navigate } from 'react-router-dom'; 
+import { Link, useNavigate, Navigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { Input } from '../components/core/Input';
 import { Button } from '../components/core/Button';
@@ -16,19 +16,20 @@ const SignUp: React.FC = () => {
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [duressPassword, setDuressPassword] = useState(''); // <-- NEW STATE
+  const [duressPassword, setDuressPassword] = useState('');
   const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false); 
+  const [isSubmitting, setIsSubmitting] = useState(false); // Changed name to avoid conflict with authLoading
 
   const [usernameStatus, setUsernameStatus] = useState<FieldStatus>('idle');
   const [isCheckingUsername, setIsCheckingUsername] = useState(false);
   const [emailStatus, setEmailStatus] = useState<FieldStatus>('idle');
   const [isCheckingEmail, setIsCheckingEmail] = useState(false);
 
+  // FIX: Use authLoading from context to handle the main state change
   const { signup, isVaultUnlocked, loading: authLoading } = useAuth();
   const navigate = useNavigate();
 
-  // ... (useEffect for username check is unchanged) ...
+  // --- USERNAME CHECK EFFECT (Unchanged) ---
   useEffect(() => {
     if (username.length < 3) {
       setUsernameStatus('idle');
@@ -47,7 +48,7 @@ const SignUp: React.FC = () => {
     return () => clearTimeout(debouncedCheck);
   }, [username]);
 
-  // ... (useEffect for email check is unchanged) ...
+  // --- EMAIL CHECK EFFECT (Unchanged) ---
   useEffect(() => {
     if (email.length === 0) {
       setEmailStatus('idle');
@@ -93,7 +94,6 @@ const SignUp: React.FC = () => {
       setError("Please use an available, valid email.");
       return;
     }
-    // Duress password validation
     if (duressPassword.length > 0 && duressPassword.length < 4) {
         setError("Duress password must be at least 4 characters.");
         return;
@@ -103,20 +103,20 @@ const SignUp: React.FC = () => {
         return;
     }
 
-    setLoading(true);
+    setIsSubmitting(true);
     try {
-      // --- PASS THE DURESS PASSWORD TO SIGNUP ---
       await signup(email, password, username, duressPassword);
+      // Navigate to trigger ProtectedRoute logic
       navigate('/');
     } catch (err: any) {
       console.error(err);
       setError(getFriendlyErrorMessage(err));
     } finally {
-      setLoading(false);
+      setIsSubmitting(false);
     }
   };
 
-  // ... (renderUsernameStatus and renderEmailStatus remain unchanged) ...
+  // --- Render Helpers ---
   const renderUsernameStatus = () => {
     switch (usernameStatus) {
       case 'checking':
@@ -150,7 +150,7 @@ const SignUp: React.FC = () => {
   };
 
   const isButtonDisabled = 
-    loading || 
+    isSubmitting || 
     isCheckingUsername || 
     isCheckingEmail ||
     usernameStatus !== 'available' || 
@@ -213,11 +213,11 @@ const SignUp: React.FC = () => {
             required
           />
           
-          {/* --- NEW DURESS PASSWORD FIELD --- */}
+          {/* --- DURESS PASSWORD FIELD --- */}
           <div>
             <Input
               type="password"
-              placeholder="Duress Password (Optional: For Plausible Deniability)"
+              placeholder="Duress Password (Optional: Min 4 chars)"
               value={duressPassword}
               onChange={(e) => setDuressPassword(e.target.value)}
             />
@@ -225,13 +225,13 @@ const SignUp: React.FC = () => {
               Use a *different* password to open an empty decoy vault.
             </p>
           </div>
-          {/* --- END NEW DURESS PASSWORD FIELD --- */}
+          {/* --- END DURESS PASSWORD FIELD --- */}
 
           {error && <p className="text-red-500 text-sm">{error}</p>}
           
           <Button 
             type="submit" 
-            isLoading={loading} 
+            isLoading={isSubmitting} 
             disabled={isButtonDisabled}
           >
             {isCheckingUsername || isCheckingEmail ? 'Validating...' : 'Create & Secure Vault'}

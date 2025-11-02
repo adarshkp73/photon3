@@ -15,7 +15,6 @@ export interface UserProfile {
   kyberPublicKey: string; // Base64 encoded
   createdAt: Timestamp;
   friends: string[]; // array of UIDs
-  // --- FINAL SYNCHRONIZED FIELD ---
   duressHash?: string; // Hashed duress password (optional)
 }
 
@@ -78,4 +77,12 @@ export type ChatListItem =
 export interface ChatWithRecipient {
   chat: Chat;
   recipient: UserProfile;
+}
+
+// --- FINAL SYNCHRONIZED TYPE ---
+// This type is used by AuthContext to inject fake chats.
+export interface DecoyChatData {
+  id: string;
+  recipientName: string;
+  lastMessageText: string;
 }

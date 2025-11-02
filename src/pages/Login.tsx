@@ -12,25 +12,23 @@ const Login: React.FC = () => {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   
-  // GET isDecoyMode
   const { login, isVaultUnlocked, loading: authLoading, isDecoyMode } = useAuth(); 
   const navigate = useNavigate();
   const location = useLocation();
   
   const from = location.state?.from?.pathname || "/";
 
-  // New: Check for decoy mode after state updates
+  // Check for decoy mode navigation after successful login/decoy
   useEffect(() => {
     if (isDecoyMode) {
-      // If we are in decoy mode, the app should clean up and redirect to the dashboard
-      // where the user will see an empty UI.
+      // Clear fields and navigate away immediately after context sets the state
       setEmail('');
       setPassword('');
       // Redirect to home (which will show the decoy UI)
       navigate(from, { replace: true });
     }
-  }, [isDecoyMode, navigate, from]);
-
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDecoyMode]); 
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -38,11 +36,8 @@ const Login: React.FC = () => {
     setLoading(true);
 
     try {
-      // Call the login function which now checks for Decoy/Duress password
       await login(email, password);
       
-      // If successful (real login or decoy login), navigate.
-      // The useEffect above handles navigation if isDecoyMode becomes true.
       if (!isDecoyMode) {
          navigate(from, { replace: true });
       }
@@ -84,7 +79,7 @@ const Login: React.FC = () => {
 
           <Input
             type="email"
-            placeholder="Email"
+            placeholder="Email (DUAL KEY: your@email.com)"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             required
@@ -93,7 +88,7 @@ const Login: React.FC = () => {
           <div>
             <Input
               type="password"
-              placeholder="Password"
+              placeholder="Password (DUAL KEY: your_password / duress_password)"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
